@@ -44,6 +44,7 @@ ScaffoldingReadMe.txt
 # Local agent instructions and implementation evidence
 /AGENTS.md
 /CODEX_START.md
+/tools/ReturnFlow.RecordingGenerator/out/
 /docs/stage-reports/*
 !/docs/stage-reports/SHIPMENT-PARTIAL-RETURN.md
 !/docs/stage-reports/AI-3.md
