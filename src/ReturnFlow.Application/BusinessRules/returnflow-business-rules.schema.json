@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://returnflow.example/schemas/business-rules-registry-1.0.json",
+  "title": "ReturnFlow Business Rules Registry",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "rules"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "rules": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/rule" } }
+  },
+  "$defs": {
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "effect", "reasonCode"],
+      "properties": {
+        "status": { "type": "string", "minLength": 1 },
+        "effect": { "type": "string", "minLength": 1 },
+        "reasonCode": { "type": "string", "minLength": 1 }
+      }
+    },
+    "condition": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["all"],
+          "properties": { "all": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/condition" } } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["any"],
+          "properties": { "any": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/condition" } } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["fact", "operator", "value"],
+          "properties": {
+            "fact": { "type": "string", "minLength": 1 },
+            "operator": { "enum": ["Equals", "NotEquals", "GreaterThan", "GreaterThanOrEqual", "LessThan", "LessThanOrEqual", "In", "NotIn"] },
+            "value": {},
+            "currency": { "type": "string", "pattern": "^[A-Z]{3}$" }
+          }
+        }
+      ]
+    },
+    "source": {
+      "type": "object", "additionalProperties": false, "required": ["provenance"],
+      "properties": { "provenance": { "type": "string" }, "reference": { "type": ["string", "null"] } }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "description", "type", "version", "status", "enabled", "reasonCode"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "description": { "type": "string", "minLength": 1 },
+        "type": { "enum": ["DecisionPolicy", "DecisionCase", "CodeBackedRule"] },
+        "version": { "type": "string", "minLength": 1 },
+        "status": { "enum": ["Active", "Draft", "Retired"] },
+        "parentId": { "type": ["string", "null"] },
+        "enabled": { "type": "boolean" },
+        "configurable": { "type": "boolean" },
+        "priority": { "type": ["integer", "null"] },
+        "condition": { "$ref": "#/$defs/condition" },
+        "implementationKey": { "type": ["string", "null"] },
+        "result": { "$ref": "#/$defs/decision" },
+        "effect": { "type": ["string", "null"] },
+        "reasonCode": { "type": "string", "minLength": 1 },
+        "source": { "$ref": "#/$defs/source" },
+        "childRuleIds": { "type": "array", "items": { "type": "string" } },
+        "evaluationStrategy": { "enum": ["FirstMatch"] },
+        "defaultResult": { "$ref": "#/$defs/decision" },
+        "disabledResult": { "$ref": "#/$defs/decision" }
+      }
+    }
+  }
+}

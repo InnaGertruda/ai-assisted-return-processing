@@ -126,6 +126,11 @@ public sealed class ReturnFlowDbContext(DbContextOptions<ReturnFlowDbContext> op
             entity.Property(x => x.Id).HasMaxLength(80);
             entity.Property(x => x.DemoSessionId).HasMaxLength(64);
             entity.Property(x => x.DisplayNumber).HasMaxLength(32);
+            entity.Property(x => x.ReplayScenarioId).HasMaxLength(16);
+            entity.Property(x => x.ShipmentChargeMinorUnits);
+            entity.Property(x => x.CurrencyCode).HasMaxLength(3);
+            entity.Property(x => x.DestinationCountryCode).HasMaxLength(2);
+            entity.Property(x => x.PurchaseCampaignCode).HasMaxLength(64);
             entity.HasIndex(x => x.DemoSessionId);
             entity.HasOne<DemoSession>()
                 .WithMany()
@@ -147,6 +152,10 @@ public sealed class ReturnFlowDbContext(DbContextOptions<ReturnFlowDbContext> op
             entity.Property(x => x.DemoSessionId).HasMaxLength(64);
             entity.Property(x => x.ProductCode).HasMaxLength(32);
             entity.Property(x => x.ProductName).HasMaxLength(160);
+            entity.Property(x => x.LineType).HasConversion<string>().HasMaxLength(32);
+            entity.Property(x => x.OriginalChargeMinorUnits);
+            entity.Property(x => x.OriginalPaidUnitPriceMinorUnits);
+            entity.Property(x => x.CurrencyCode).HasMaxLength(3);
             entity.HasIndex(x => new { x.DemoSessionId, x.OrderId });
             entity.HasOne<DemoOrder>()
                 .WithMany()
@@ -186,7 +195,19 @@ public sealed class ReturnFlowDbContext(DbContextOptions<ReturnFlowDbContext> op
             entity.Property(x => x.ReturnSubmissionId).HasMaxLength(80);
             entity.Property(x => x.Origin).HasConversion<string>().HasMaxLength(32);
             entity.Property(x => x.CreatedAt).HasConversion<long>();
+            entity.Property(x => x.CurrencyCode).HasMaxLength(3);
+            entity.Property(x => x.EligibleProductsSubtotalMinorUnits);
+            entity.Property(x => x.ShippingRefundAdjustmentMinorUnits);
+            entity.Property(x => x.TotalSimulatedRefundMinorUnits);
+            entity.Property(x => x.ShippingRefundPolicyId).HasMaxLength(64);
+            entity.Property(x => x.ShippingRefundPolicyVersion).HasMaxLength(32);
+            entity.Property(x => x.ShippingRefundMatchedRuleId).HasMaxLength(64);
+            entity.Property(x => x.ShippingRefundReasonCode).HasMaxLength(96);
             entity.HasIndex(x => x.ReturnSubmissionId).IsUnique();
+            entity.HasIndex(x => new { x.OrderId, x.DemoSessionId })
+                .HasDatabaseName("UX_ReturnCases_OneShippingRefundPerOrder")
+                .IsUnique()
+                .HasFilter("ShippingRefundAdjustmentMinorUnits > 0");
             entity.HasOne<DemoOrder>()
                 .WithMany()
                 .HasForeignKey(x => new { x.OrderId, x.DemoSessionId })
@@ -213,6 +234,9 @@ public sealed class ReturnFlowDbContext(DbContextOptions<ReturnFlowDbContext> op
             entity.Property(x => x.OrderItemId).HasMaxLength(80);
             entity.Property(x => x.DemoSessionId).HasMaxLength(64);
             entity.Property(x => x.State).HasConversion<string>().HasMaxLength(32);
+            entity.Property(x => x.OriginalPaidUnitPriceMinorUnits);
+            entity.Property(x => x.CurrencyCode).HasMaxLength(3);
+            entity.Property(x => x.RefundableAmountMinorUnits);
             entity.HasIndex(x => new { x.DemoSessionId, x.OrderItemId });
             entity.HasOne<ReturnCase>()
                 .WithMany()

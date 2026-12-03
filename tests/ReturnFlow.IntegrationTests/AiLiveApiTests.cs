@@ -1,52 +1,66 @@
 using System.Net.Http.Json;
+using Microsoft.Extensions.DependencyInjection;
 using ReturnFlow.Application;
+using ReturnFlow.Infrastructure.Ai;
 using Xunit;
 
 namespace ReturnFlow.IntegrationTests;
 
-public sealed class AiLiveApiTests : IClassFixture<ReturnFlowApiFactory>
+public sealed class AiLiveApiTests : IDisposable
 {
+    private readonly ReturnFlowApiFactory _factory = new(useProductionInterpreter: true);
     private readonly HttpClient _client;
 
-    public AiLiveApiTests(ReturnFlowApiFactory factory)
-    {
-        _client = factory.CreateClient();
-    }
+    public AiLiveApiTests() => _client = _factory.CreateClient();
 
     [Fact]
-    public async Task Live_is_disabled_by_default_and_cannot_change_business_state()
+    public async Task Runtime_exposes_only_recorded_interpretation_and_never_live_reason_codes()
     {
-        var status = await _client.GetFromJsonAsync<LiveStatus>("/api/demo/live-status");
-        var sessionResponse = await _client.PostAsJsonAsync(
-            "/api/demo/sessions",
-            new { scenarioId = "S01" });
-        var session = (await sessionResponse.Content.ReadFromJsonAsync<DemoSessionSnapshot>())!;
-        var before = session.Order.Items.Single().AvailableQuantity;
+        using var scope = _factory.Services.CreateScope();
+        Assert.IsType<RecordedGroqReturnIntentInterpreter>(
+            scope.ServiceProvider.GetRequiredService<IReturnIntentInterpreter>());
+
+        var status = await _client.GetFromJsonAsync<InterpretationStatus>("/api/demo/interpretation-status");
+        var workspaceResponse = await _client.PostAsync("/api/demo/order-sessions", content: null);
+        var workspace = (await workspaceResponse.Content
+            .ReadFromJsonAsync<DemoOrderWorkspaceSnapshot>())!;
+        var order = workspace.Orders.Single(x => x.Order.DisplayNumber == "RF-2041");
 
         var response = await _client.PostAsJsonAsync(
-            $"/api/demo/sessions/{session.SessionId}/ai-runs",
+            $"/api/demo/sessions/{workspace.SessionId}/ai-runs",
             new
             {
-                selectedOrderId = session.Order.Id,
-                submissionKey = "live-disabled-test",
-                message = "I want to return one more lamp.",
-                mode = "Live",
+                selectedOrderId = order.Order.Id,
+                submissionKey = "unlisted-recording",
+                message = "This edited text has no recording.",
             });
         var trace = (await response.Content.ReadFromJsonAsync<AiExecutionTrace>())!;
-        var after = (await _client.GetFromJsonAsync<DemoOrderSummary>(
-            $"/api/demo/sessions/{session.SessionId}/orders/{session.Order.Id}"))!;
 
         Assert.NotNull(status);
-        Assert.False(status.Enabled);
-        Assert.Equal("Live", trace.Mode);
+        Assert.Equal("RecordedGroq", status.Source);
+        Assert.False(status.LiveProviderEnabled);
+        Assert.Equal(11, status.RecordedMessageCount);
+        Assert.Equal(1, status.AuthoredDemonstrationCount);
+        Assert.Equal(AiContractVersions.RecordedMode, trace.Mode);
         Assert.Equal("TechnicalFailure", trace.FinalOutcome);
         Assert.Equal("Not committed", trace.CommitStatus);
-        Assert.Null(trace.CreatedReturnCaseId);
-        Assert.Contains(
-            "LIVE_MODE_DISABLED",
+        Assert.Contains("RECORDED_GROQ_RESPONSE_NOT_FOUND",
             trace.Stages.Single(x => x.Stage == "Interpretation").ReasonCodes);
-        Assert.Equal(before, after.Items.Single().AvailableQuantity);
+        Assert.Contains(
+            trace.Stages.SelectMany(x => x.ReasonCodes),
+            code => !code.StartsWith("LIVE_", StringComparison.Ordinal));
     }
 
-    private sealed record LiveStatus(bool Enabled);
+    private sealed record InterpretationStatus(
+        string Source,
+        bool LiveProviderEnabled,
+        int RecordedMessageCount,
+        int AuthoredDemonstrationCount);
+
+    public void Dispose()
+    {
+        _client.Dispose();
+        _factory.Dispose();
+    }
+
 }

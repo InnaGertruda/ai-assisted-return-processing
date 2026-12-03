@@ -81,6 +81,11 @@ public sealed class ReturnFlowDbContextModelSnapshot : ModelSnapshot
             entity.Property(x => x.Id).IsRequired().HasMaxLength(80);
             entity.Property(x => x.DemoSessionId).IsRequired().HasMaxLength(64);
             entity.Property(x => x.DisplayNumber).IsRequired().HasMaxLength(32);
+            entity.Property(x => x.ReplayScenarioId).IsRequired().HasMaxLength(16);
+            entity.Property(x => x.ShipmentChargeMinorUnits).IsRequired();
+            entity.Property(x => x.CurrencyCode).IsRequired().HasMaxLength(3);
+            entity.Property(x => x.DestinationCountryCode).IsRequired().HasMaxLength(2);
+            entity.Property(x => x.PurchaseCampaignCode).HasMaxLength(64);
             entity.HasIndex(x => x.DemoSessionId);
             entity.HasOne<DemoSession>()
                 .WithMany()
@@ -115,6 +120,10 @@ public sealed class ReturnFlowDbContextModelSnapshot : ModelSnapshot
             entity.Property(x => x.DemoSessionId).IsRequired().HasMaxLength(64);
             entity.Property(x => x.ProductCode).IsRequired().HasMaxLength(32);
             entity.Property(x => x.ProductName).IsRequired().HasMaxLength(160);
+            entity.Property(x => x.LineType).IsRequired().HasConversion<string>().HasMaxLength(32);
+            entity.Property(x => x.OriginalChargeMinorUnits).IsRequired();
+            entity.Property(x => x.OriginalPaidUnitPriceMinorUnits).IsRequired();
+            entity.Property(x => x.CurrencyCode).IsRequired().HasMaxLength(3);
             entity.Property(x => x.PurchasedQuantity).IsRequired();
             entity.HasIndex(x => new { x.DemoSessionId, x.OrderId });
             entity.HasIndex(x => new { x.OrderId, x.DemoSessionId });
@@ -157,8 +166,20 @@ public sealed class ReturnFlowDbContextModelSnapshot : ModelSnapshot
             entity.Property(x => x.ReturnSubmissionId).IsRequired().HasMaxLength(80);
             entity.Property(x => x.Origin).IsRequired().HasConversion<string>().HasMaxLength(32);
             entity.Property(x => x.CreatedAt).IsRequired().HasConversion<long>();
+            entity.Property(x => x.CurrencyCode).IsRequired().HasMaxLength(3);
+            entity.Property(x => x.EligibleProductsSubtotalMinorUnits).IsRequired();
+            entity.Property(x => x.ShippingRefundAdjustmentMinorUnits).IsRequired();
+            entity.Property(x => x.TotalSimulatedRefundMinorUnits).IsRequired();
+            entity.Property(x => x.ShippingRefundPolicyId).HasMaxLength(64);
+            entity.Property(x => x.ShippingRefundPolicyVersion).HasMaxLength(32);
+            entity.Property(x => x.ShippingRefundMatchedRuleId).HasMaxLength(64);
+            entity.Property(x => x.ShippingRefundReasonCode).HasMaxLength(96);
             entity.HasIndex(x => new { x.OrderId, x.DemoSessionId });
             entity.HasIndex(x => x.ReturnSubmissionId).IsUnique();
+            entity.HasIndex(x => new { x.OrderId, x.DemoSessionId })
+                .HasDatabaseName("UX_ReturnCases_OneShippingRefundPerOrder")
+                .IsUnique()
+                .HasFilter("ShippingRefundAdjustmentMinorUnits > 0");
             entity.HasIndex(x => new { x.ReturnSubmissionId, x.OrderId, x.DemoSessionId });
             entity.HasOne<DemoOrder>()
                 .WithMany()
@@ -187,6 +208,9 @@ public sealed class ReturnFlowDbContextModelSnapshot : ModelSnapshot
             entity.Property(x => x.DemoSessionId).IsRequired().HasMaxLength(64);
             entity.Property(x => x.Quantity).IsRequired();
             entity.Property(x => x.State).IsRequired().HasConversion<string>().HasMaxLength(32);
+            entity.Property(x => x.OriginalPaidUnitPriceMinorUnits).IsRequired();
+            entity.Property(x => x.CurrencyCode).IsRequired().HasMaxLength(3);
+            entity.Property(x => x.RefundableAmountMinorUnits).IsRequired();
             entity.HasIndex(x => new { x.DemoSessionId, x.OrderItemId });
             entity.HasIndex(x => new { x.OrderItemId, x.OrderId, x.DemoSessionId });
             entity.HasIndex(x => new { x.ReturnCaseId, x.OrderId, x.DemoSessionId });

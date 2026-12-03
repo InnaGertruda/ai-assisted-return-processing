@@ -16,5 +16,6 @@
     <ProjectReference Include="../../src/ReturnFlow.Application/ReturnFlow.Application.csproj" />
     <ProjectReference Include="../../src/ReturnFlow.Domain/ReturnFlow.Domain.csproj" />
     <ProjectReference Include="../../src/ReturnFlow.Infrastructure/ReturnFlow.Infrastructure.csproj" />
+    <ProjectReference Include="../../tools/ReturnFlow.RecordingGenerator/ReturnFlow.RecordingGenerator.csproj" />
   </ItemGroup>
 </Project>

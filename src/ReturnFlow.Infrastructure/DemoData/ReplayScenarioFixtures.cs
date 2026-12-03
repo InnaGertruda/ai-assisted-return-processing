@@ -48,7 +48,7 @@ public static class ReplayScenarioFixtures
         Scenario(
             "S06",
             "Fabricated identifier",
-            "Replay proposes an item identifier that is absent from trusted order context.",
+            "A test model response proposes an item identifier that is absent from trusted order context.",
             "Return one lamp.",
             "ManualReview",
             "The proposed item identifier is not in trusted context, so automatic processing should stop.",
@@ -64,10 +64,10 @@ public static class ReplayScenarioFixtures
         Scenario(
             "S08",
             "Malformed model output",
-            "Replay returns an invalid intent value to exercise strict schema verification.",
+            "A test model response returns an invalid intent value to exercise strict schema verification.",
             "Return one lamp.",
             "TechnicalFailure",
-            "The malformed Replay output should fail strict schema verification.",
+            "The malformed model output should fail strict schema verification.",
             new PreviewItem("LAMP-ARC", "Arc floor lamp", 2)),
         Scenario(
             "S10",
@@ -114,13 +114,23 @@ public static class ReplayScenarioFixtures
             expectedExplanation,
             new DemoScenarioOrderPreview(
                 $"RF-{id}-1050",
+                1499,
+                "PLN",
                 items.Select(item => new DemoScenarioOrderItemPreview(
                     item.ProductCode,
                     item.ProductName,
                     item.PurchasedQuantity,
                     item.ActiveAllocatedQuantity,
                     0,
-                    item.PurchasedQuantity - item.ActiveAllocatedQuantity)).ToArray()));
+                    item.PurchasedQuantity - item.ActiveAllocatedQuantity,
+                    OriginalPaidUnitPriceMinorUnits: PriceFor(item.ProductCode),
+                    ProductAmountMinorUnits: checked(item.PurchasedQuantity * PriceFor(item.ProductCode))))
+                    .Append(new DemoScenarioOrderItemPreview(
+                        "SHIPPING", "Original delivery charge", 1, 0, 0, 0, "ShippingCharge"))
+                    .ToArray(),
+                "PL",
+                null,
+                checked(items.Sum(item => item.PurchasedQuantity * PriceFor(item.ProductCode)))));
 
     public static ReplayFixtureData? Create(
         string sessionId,
@@ -134,7 +144,9 @@ public static class ReplayScenarioFixtures
             return new ReplayFixtureData(
                 s01.Session,
                 s01.Order,
-                [s01.OrderItem],
+                [s01.OrderItem, new OrderItem($"oi-shipping-{StableSuffix(sessionId)}",
+                    s01.Order.Id, sessionId, "SHIPPING", "Original delivery charge", 1,
+                    OrderLineType.ShippingCharge, 1499, currencyCode: "PLN")],
                 [s01.Submission],
                 [s01.ReturnCase],
                 [s01.ReturnItem]);
@@ -161,14 +173,18 @@ public static class ReplayScenarioFixtures
         var suffix = StableSuffix(sessionId);
         var orderId = $"ord-{scenarioId.ToLowerInvariant()}-{suffix}";
         var session = new DemoSession(sessionId, scenarioId, createdAt, expiresAt);
-        var order = new DemoOrder(orderId, sessionId, $"RF-{scenarioId}-1050");
+        var order = new DemoOrder(orderId, sessionId, $"RF-{scenarioId}-1050", scenarioId, 1499, "PLN",
+            scenarioId == "S03" ? "GB" : "PL", scenarioId is "S04" or "S05" ? "BLACK_FRIDAY" : "REGULAR");
         var items = definition.Items.Select((item, index) => new OrderItem(
             $"oi-{index:D2}-{suffix}",
             orderId,
             sessionId,
             item.ProductCode,
             item.ProductName,
-            item.PurchasedQuantity)).ToArray();
+            item.PurchasedQuantity,
+            originalPaidUnitPriceMinorUnits: PriceFor(item.ProductCode), currencyCode: "PLN")).Append(new OrderItem(
+                $"oi-shipping-{suffix}", orderId, sessionId, "SHIPPING", "Original delivery charge", 1,
+                OrderLineType.ShippingCharge, 1499, currencyCode: "PLN")).ToArray();
 
         if (definition.AllocatedQuantity == 0)
         {
@@ -189,7 +205,11 @@ public static class ReplayScenarioFixtures
             sessionId,
             submission.Id,
             ReturnCaseOrigin.SeedFixture,
-            createdAt);
+            createdAt,
+            "PLN",
+            checked(items[0].OriginalPaidUnitPriceMinorUnits * definition.AllocatedQuantity),
+            0,
+            checked(items[0].OriginalPaidUnitPriceMinorUnits * definition.AllocatedQuantity));
         var returnItem = new ReturnItem(
             $"ri-seed-{suffix}",
             returnCase.Id,
@@ -197,7 +217,10 @@ public static class ReplayScenarioFixtures
             items[0].Id,
             sessionId,
             definition.AllocatedQuantity,
-            ReturnItemState.Reserved);
+            ReturnItemState.Reserved,
+            items[0].OriginalPaidUnitPriceMinorUnits,
+            "PLN",
+            checked(items[0].OriginalPaidUnitPriceMinorUnits * definition.AllocatedQuantity));
 
         return new ReplayFixtureData(
             session,
@@ -211,6 +234,14 @@ public static class ReplayScenarioFixtures
     private static string StableSuffix(string sessionId) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sessionId)))[..32]
             .ToLowerInvariant();
+
+    private static int PriceFor(string productCode) => productCode switch
+    {
+        "LAMP-ARC" => 2501,
+        "LAMP-DESK" => 2000,
+        "CHAIR-OAK" => 2101,
+        _ => 999,
+    };
 
     private sealed record Item(string ProductCode, string ProductName, int PurchasedQuantity);
 
