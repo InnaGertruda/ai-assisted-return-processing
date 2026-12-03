@@ -1,105 +1,176 @@
 # AI-Assisted Return Processing
 
-AI-Assisted Return Processing is a public architecture portfolio demo showing how an application can keep natural-language interpretation separate from trusted verification and business decisions.
+AI-Assisted Return Processing (ReturnFlow) is a public architecture portfolio demo showing how natural-language interpretation can remain separate from trusted verification, deterministic business rules, and database writes.
 
-The current implementation is an **interactive business simulator**. A visitor works inside one isolated fictional order workspace, selects one of eleven versioned customer messages, sees the recorded AI JSON proposal pass through current verification and business rules, and observes authoritative quantities and Return Cases change. No visitor action calls an AI provider. `Accepted` is emitted only after the submission, case, items, decision evidence, idempotency record, and trace commit atomically.
+The current application is an **interactive order-first return simulator**. Each visitor receives an isolated workspace containing eight fictional orders and 17 selectable order/message examples. The runtime interpretation catalog contains 11 normalized Groq responses captured on 2026-11-20 plus one clearly labeled, deterministic test-authored response for the mixed product-and-shipping example. The authored response is reused across six compatible order contexts. Visitor actions never call an AI provider.
+
+## What the demo shows
+
+- A Vue interface for selecting fictional orders, submitting versioned customer messages, retrying an idempotent submission, resetting the isolated workspace, and reviewing historical returns.
+- Six visible execution stages: request input, trusted order context, recorded intent, intent verification, deterministic eligibility, and atomic execution.
+- A strict trust boundary: model JSON is an untrusted proposal; scoped identifiers, quantities, evidence, capacity, prices, and policy facts are independently verified.
+- Atomic SQLite allocation with real transaction-level capacity checks and durable Return Case, Return Item, financial, idempotency, and trace records.
+- Fictional purchase-time prices and simulated product/shipping refund calculations. No payment is processed.
+- A versioned Business Rules view with the configurable `BR-RET-011` shipping-refund root, configurable `SHIP-REFUND-04` Black Friday child, and mandatory `BR-RET-012` physical shipping-line exclusion.
+- A result view with authoritative quantities, simulated refund totals, semantic outcome states, static stage summaries, and complete request/trace JSON under Technical evidence.
+
+`Accepted` is returned only after the authoritative transaction commits. Clarification, rejection, unsupported intent, capacity failure, and technical failure create no Return Case.
+
+## Stack
+
+- Vue 3, TypeScript, Vite, and Tailwind CSS
+- ASP.NET Core on .NET 10
+- EF Core with SQLite
+- Node.js test runner, ESLint, Vue TypeScript checks, xUnit, and real temporary-file SQLite integration tests
 
 ## Prerequisites
 
-- .NET SDK 10.0 or later within the .NET 10 release line
+- .NET SDK 10.0 within the .NET 10 release line
 - Node.js 22 and npm 10
 
 No API key, separately installed database server, paid service, or cloud account is required to build, test, or use the simulator.
 
-## Local start
+## Run locally
 
-Start the API from the repository root:
+### 1. Configure and start the API
+
+The API intentionally fails at startup until a session lifetime from 1 through 1440 minutes is configured. Store the value outside the repository with .NET User Secrets:
 
 ```powershell
+dotnet user-secrets set `
+  "RETURNFLOW_SESSION_LIFETIME_MINUTES" `
+  "120" `
+  --project src/ReturnFlow.Api
+
 dotnet run --project src/ReturnFlow.Api
 ```
 
-Before starting locally, use **Manage User Secrets** on the `ReturnFlow.Api` project and assign `RETURNFLOW_SESSION_LIFETIME_MINUTES` an integer from 1 through 1440. User Secret values are stored outside the repository. On a deployed server, provide the same key through a server-side environment variable or secret store. `.env.example` documents required names only and intentionally contains no configured values.
+The API listens on `http://localhost:5080` by default, applies the versioned SQLite schema, and creates `./data/returnflow.db` on first start. The database, WAL files, and User Secrets are not tracked by Git.
 
-The eleven JSON proposals were captured from Groq on 2026-11-20 with prompt `live-return-intent-v6`. Session-specific OrderItem IDs were normalized into product-code placeholders; proposal content is otherwise unchanged. The runtime resolves those placeholders only from the selected session-scoped order. The capture model identifier and API credential remain untracked.
-
-The API listens on `http://localhost:5080` by default, applies the versioned SQLite schema, and creates `./data/returnflow.db` on first start. The database and its WAL sidecars are ignored by Git. Check the API with:
+Check the API:
 
 ```powershell
 Invoke-RestMethod http://localhost:5080/health
+Invoke-RestMethod http://localhost:5080/api/demo/interpretation-status
 ```
 
-Create an isolated S01 session and inspect its derived order summary:
+The interpretation-status response reports the recorded and test-authored catalog counts and confirms that live provider access is disabled.
+
+### 2. Start the frontend
+
+In a second terminal:
 
 ```powershell
-$session = Invoke-RestMethod `
+Set-Location web
+npm ci
+npm run dev
+```
+
+Vite prints the frontend URL, normally `http://localhost:5173`. During development it proxies `/api` to `http://localhost:5080`, so start the API first.
+
+The optional browser-visible `VITE_API_BASE_URL` setting can override the same-origin API location. Required variable names are documented in [`.env.example`](.env.example); the file contains no configured secrets.
+
+## Use the simulator
+
+1. Open the **Simulator** view. An isolated eight-order workspace is created automatically.
+2. Select an order and one of its supported customer-message examples.
+3. Submit the request and review the authoritative Return result and six execution stages.
+4. Expand **Technical evidence** to inspect the unchanged API request and completed execution trace JSON.
+5. Use **Submit another request** to run another example; the form remains visible after a result.
+6. Open **Business Rules** to inspect the versioned registry or change the session-scoped shipping-refund configuration.
+7. Use **Retry same submission key** to demonstrate idempotent result reuse, or reset the workspace to restore its fictional seed data.
+
+The result distinguishes physical Return Items from monetary shipping adjustments. A shipping charge can be financially reimbursed by the configured policy, but `BR-RET-012` always prevents it from becoming a physical Return Item.
+
+## API example
+
+Create the same order-first workspace used by the frontend and select order `RF-2041`:
+
+```powershell
+$workspace = Invoke-RestMethod `
   -Method Post `
-  -Uri http://localhost:5080/api/demo/sessions `
-  -ContentType 'application/json' `
-  -Body '{"scenarioId":"S01"}'
+  -Uri http://localhost:5080/api/demo/order-sessions
 
-$session.order.items
-Invoke-RestMethod "http://localhost:5080/api/demo/sessions/$($session.sessionId)/return-cases"
-Invoke-RestMethod -Method Post "http://localhost:5080/api/demo/sessions/$($session.sessionId)/reset"
+$selected = $workspace.orders |
+  Where-Object { $_.order.displayNumber -eq 'RF-2041' } |
+  Select-Object -First 1
+
+$workspace.sessionId
+$selected.order
+$selected.messageExamples
 ```
 
-S01 reports three purchased lamps, one active allocated unit, zero completed consumed units, and two available units. Session IDs are opaque; every order/case read and reset is scoped to its session. Session lifetime is controlled only by the backend environment variable `RETURNFLOW_SESSION_LIFETIME_MINUTES`; startup fails unless it is an integer from 1 through 1440.
-
-Submit one of the recorded fictional messages and inspect the safe trace:
+Submit the recorded clear-product example:
 
 ```powershell
+$message = ($selected.messageExamples |
+  Where-Object { $_.label -eq 'Clear product return' }).message
+
 $run = Invoke-RestMethod `
   -Method Post `
-  -Uri "http://localhost:5080/api/demo/sessions/$($session.sessionId)/ai-runs" `
+  -Uri "http://localhost:5080/api/demo/sessions/$($workspace.sessionId)/ai-runs" `
   -ContentType 'application/json' `
   -Body (@{
-    selectedOrderId = $session.order.id
+    selectedOrderId = $selected.order.id
     submissionKey = [guid]::NewGuid().ToString('N')
-    message = 'I want to return one more lamp.'
+    message = $message
   } | ConvertTo-Json)
 
 $run.finalOutcome
 $run.commitStatus
 $run.createdReturnCaseId
-Invoke-RestMethod "http://localhost:5080/api/demo/sessions/$($session.sessionId)/ai-runs/$($run.runId)"
+$run.financials
 ```
 
-The automated suite verifies all eleven recorded responses plus clarification, capacity rejection, fabricated identity, prompt injection, malformed output, duplicate product names, unsupported intent, idempotent retry, independent additional returns, and concurrent final-unit allocation. Every recorded proposal traverses the same schema, grounding, business, and transactional checks. `Accepted` always means the transaction committed durably.
-
-In a second terminal, install and start the frontend:
+Inspect the stored result, authoritative returns, and effective business-policy configuration:
 
 ```powershell
-Set-Location web
-npm install
-npm run dev
+Invoke-RestMethod "http://localhost:5080/api/demo/sessions/$($workspace.sessionId)/ai-runs/$($run.runId)"
+Invoke-RestMethod "http://localhost:5080/api/demo/sessions/$($workspace.sessionId)/return-cases"
+Invoke-RestMethod "http://localhost:5080/api/demo/sessions/$($workspace.sessionId)/policy"
 ```
 
-Vite prints the local frontend URL, normally `http://localhost:5173`.
-During local development Vite proxies `/api` requests to `http://localhost:5080`, so start the API before the frontend. A non-empty `VITE_API_BASE_URL` from the repository-root `.env` can override the same-origin API location for other environments.
+Restore the complete order workspace:
+
+```powershell
+Invoke-RestMethod `
+  -Method Post `
+  -Uri "http://localhost:5080/api/demo/sessions/$($workspace.sessionId)/order-workspace-reset"
+```
+
+Session IDs and generated order/item IDs are opaque and session-scoped. A visitor cannot read, execute against, or reset another visitor's workspace.
 
 ## Checks
+
+From the repository root:
 
 ```powershell
 dotnet build ReturnFlow.slnx
 dotnet test ReturnFlow.slnx --no-build
+
 Set-Location web
+npm ci
 npm run lint
 npm run test
 npm run build
 ```
 
-`npm run build` includes TypeScript checking. The frontend's optional `VITE_API_BASE_URL` is documented in [`.env.example`](.env.example). The order-first simulator creates one isolated order workspace, keeps that session while the visitor switches orders or opens the rule explorer, refreshes authoritative order/case state after every execution, and resets only that visitor's fictional data.
+`npm run build` includes Vue and Node TypeScript checks before the Vite production build. Backend concurrency tests use a real SQLite database file with separate connections rather than an in-memory substitute.
 
 ## Repository structure
 
-- `src/ReturnFlow.Api` — ASP.NET Core HTTP boundary, `/health`, and session-scoped demo read/reset endpoints
-- `src/ReturnFlow.Application` — session lifecycle plus strict AI proposal, verification, preflight, and trace contracts
-- `src/ReturnFlow.Domain` — fictional order/return entities and deterministic capacity semantics
-- `src/ReturnFlow.Infrastructure` — EF Core SQLite model/migrations, fictional scenarios, recorded Groq catalog/interpreter, capture-only Groq adapter tests, scoped queries, and trace persistence
-- `tests` — unit tests plus real temporary-file SQLite integration tests
-- `web` — Vue 3, TypeScript, Vite, and Tailwind shell
-- `docs` — implementation plan, architecture decisions, business rules, and stage evidence
+- `src/ReturnFlow.Api` — ASP.NET Core boundary, health check, order-workspace, policy, execution, reset, and trace endpoints
+- `src/ReturnFlow.Application` — contracts, session services, pipeline orchestration, stages, verification, and business-rule evaluation
+- `src/ReturnFlow.Domain` — fictional order, return, capacity, and committed financial entities
+- `src/ReturnFlow.Infrastructure` — EF Core SQLite persistence/migrations, isolated fixtures, recorded interpreter, rule registry, and transaction implementation
+- `tests/ReturnFlow.UnitTests` — deterministic domain, interpreter, verification, policy, and orchestration tests
+- `tests/ReturnFlow.IntegrationTests` — HTTP and real-SQLite persistence, rollback, idempotency, isolation, and concurrency tests
+- `web` — Vue order simulator, Return result inspector, Business Rules view, and frontend tests
+- `docs` — authoritative implementation plan, AI flow, architecture decisions, business rules, QA evidence, UI contracts, and stage reports
+- `tools` — local recording-generation support; not part of the visitor runtime
 
 ## Scope and safety
 
-All demo data is fictional. Recorded AI output remains an untrusted proposal; only deterministic verification and the write-reserved SQLite transaction can authorize a Return Case. Identical retries return the original logical result without another catalog evaluation, conflicting key reuse is rejected, and capacity is re-read inside the transaction. The public runtime contains no provider call path. Deployment remains a later reviewed stage.
+All orders, customers, messages, prices, policies, and returns are fictional. Recorded or test-authored model JSON is always treated as untrusted input. Only deterministic verification and the write-serialized SQLite transaction can authorize state changes.
+
+The public runtime contains no live-provider path, secrets, arbitrary model tools, payment execution, warehouse integration, legal eligibility decision, background worker, or deployment automation. Shipping reimbursement is a fictional `DEMO_ASSUMPTION / UNVERIFIED` policy simulation, not legal advice or an actual refund. Hosting selection and deployment remain deferred for explicit owner review.
