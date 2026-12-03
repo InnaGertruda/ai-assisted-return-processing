@@ -5,4 +5,8 @@
   <ItemGroup>
     <ProjectReference Include="../ReturnFlow.Domain/ReturnFlow.Domain.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="BusinessRules/returnflow-business-rules.v1.json" />
+    <None Include="BusinessRules/returnflow-business-rules.schema.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

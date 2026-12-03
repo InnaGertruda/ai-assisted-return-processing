@@ -50,7 +50,9 @@ public sealed class DemoSessionApiTests : IClassFixture<ReturnFlowApiFactory>
         Assert.Equal("Accepted", scenario.ExpectedOutcome);
         Assert.Contains("atomically create", scenario.ExpectedExplanation);
         Assert.Equal("RF-1050", scenario.Order.DisplayNumber);
-        var previewItem = Assert.Single(scenario.Order.Items);
+        Assert.Equal(1499, scenario.Order.ShipmentChargeMinorUnits);
+        Assert.Equal("PLN", scenario.Order.CurrencyCode);
+        var previewItem = Assert.Single(scenario.Order.Items, x => x.LineType == "Product");
         Assert.Equal("Arc floor lamp", previewItem.ProductName);
         Assert.Equal(3, previewItem.PurchasedQuantity);
         Assert.Equal(1, previewItem.ActiveAllocatedQuantity);
@@ -74,6 +76,8 @@ public sealed class DemoSessionApiTests : IClassFixture<ReturnFlowApiFactory>
 
             Assert.NotNull(createdSession);
             Assert.Equal(catalogScenario.Order.DisplayNumber, createdSession.Order.DisplayNumber);
+            Assert.Equal(catalogScenario.Order.ShipmentChargeMinorUnits, createdSession.Order.ShipmentChargeMinorUnits);
+            Assert.Equal(catalogScenario.Order.CurrencyCode, createdSession.Order.CurrencyCode);
             Assert.Equal(catalogScenario.Order.Items.Count, createdSession.Order.Items.Count);
 
             foreach (var preview in catalogScenario.Order.Items)
@@ -158,7 +162,7 @@ public sealed class DemoSessionApiTests : IClassFixture<ReturnFlowApiFactory>
         var firstCase = await dbContext.ReturnCases
             .AsNoTracking()
             .SingleAsync(x => x.DemoSessionId == first.SessionId);
-        var secondItem = Assert.Single(second.Order.Items);
+        var secondItem = Assert.Single(second.Order.Items, x => x.LineType == "Product");
 
         dbContext.ReturnItems.Add(new ReturnItem(
             "ri-invalid-cross-session",
@@ -198,7 +202,7 @@ public sealed class DemoSessionApiTests : IClassFixture<ReturnFlowApiFactory>
 
     private static void AssertS01Summary(DemoOrderSummary order)
     {
-        var lamp = Assert.Single(order.Items);
+        var lamp = Assert.Single(order.Items, x => x.LineType == "Product");
         Assert.Equal(3, lamp.PurchasedQuantity);
         Assert.Equal(1, lamp.ActiveAllocatedQuantity);
         Assert.Equal(0, lamp.CompletedConsumedQuantity);

@@ -18,7 +18,7 @@
 }
 
 body {
-  min-width: 320px;
+  min-width: min(320px, 100%);
   min-height: 100vh;
   margin: 0;
   background:
@@ -32,4 +32,22 @@ textarea:focus-visible,
 select:focus-visible {
   outline: 3px solid rgb(238 119 85 / 35%);
   outline-offset: 2px;
+}
+
+.json-container {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.json-viewer {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  overflow-x: hidden;
+  overflow-y: auto;
 }

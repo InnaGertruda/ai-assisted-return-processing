@@ -22,6 +22,8 @@ public sealed class S01ScenarioFixtureTests
         Assert.Equal(first.ReturnCase.Id, second.ReturnCase.Id);
         Assert.Equal(first.ReturnItem.Id, second.ReturnItem.Id);
         Assert.Equal(3, first.OrderItem.PurchasedQuantity);
+        Assert.Equal(1499, first.Order.ShipmentChargeMinorUnits);
+        Assert.Equal("PLN", first.Order.CurrencyCode);
         Assert.Equal(1, first.ReturnItem.Quantity);
     }
 }

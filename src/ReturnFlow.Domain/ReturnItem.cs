@@ -13,12 +13,19 @@ public sealed class ReturnItem
         string orderItemId,
         string demoSessionId,
         int quantity,
-        ReturnItemState state)
+        ReturnItemState state,
+        int originalPaidUnitPriceMinorUnits = 0,
+        string currencyCode = "PLN",
+        int refundableAmountMinorUnits = 0)
     {
         if (quantity <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(quantity), "Return quantity must be positive.");
         }
+        if (originalPaidUnitPriceMinorUnits < 0 || refundableAmountMinorUnits < 0)
+            throw new ArgumentOutOfRangeException(nameof(originalPaidUnitPriceMinorUnits));
+        if (refundableAmountMinorUnits != checked(quantity * originalPaidUnitPriceMinorUnits))
+            throw new ArgumentException("Refundable line amount must equal quantity times unit price.");
 
         Id = DomainText.Required(id, nameof(id));
         ReturnCaseId = DomainText.Required(returnCaseId, nameof(returnCaseId));
@@ -27,6 +34,9 @@ public sealed class ReturnItem
         DemoSessionId = DomainText.Required(demoSessionId, nameof(demoSessionId));
         Quantity = quantity;
         State = state;
+        OriginalPaidUnitPriceMinorUnits = originalPaidUnitPriceMinorUnits;
+        CurrencyCode = MoneyAmount.ValidateCurrency(currencyCode);
+        RefundableAmountMinorUnits = refundableAmountMinorUnits;
     }
 
     public string Id { get; private set; } = string.Empty;
@@ -42,6 +52,9 @@ public sealed class ReturnItem
     public int Quantity { get; private set; }
 
     public ReturnItemState State { get; private set; }
+    public int OriginalPaidUnitPriceMinorUnits { get; private set; }
+    public string CurrencyCode { get; private set; } = string.Empty;
+    public int RefundableAmountMinorUnits { get; private set; }
 }
 
 public enum ReturnItemState

@@ -1,0 +1,16 @@
+{
+  "fixtureVersion": "1.0",
+  "authoredAt": "2026-11-22",
+  "source": "Test-authored demonstration",
+  "promptVersion": "test-authored-demonstration-v1",
+  "normalization": "This fixture was authored for deterministic portfolio demonstration and was not produced by Groq. Product-code placeholders are resolved to session-scoped OrderItem IDs at runtime.",
+  "fixtures": [
+    {
+      "id": "D01",
+      "scenarioId": "S01",
+      "label": "Mixed product and shipping request",
+      "message": "Return one lamp and the original shipping charge.",
+      "response": {"schemaVersion":"1.1","intent":"CreateReturn","items":[{"candidateOrderItemId":"{{item:LAMP-ARC}}","productMention":"lamp","requestedQuantity":1,"reason":"Unspecified","evidenceQuotes":["one lamp"]},{"candidateOrderItemId":"{{item:SHIPPING}}","productMention":"original shipping charge","requestedQuantity":1,"reason":"Unspecified","evidenceQuotes":["original shipping charge"]}],"ambiguities":[],"ambiguityIssues":[],"requiresClarification":false}
+    }
+  ]
+}

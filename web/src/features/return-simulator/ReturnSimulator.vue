@@ -1,148 +1,181 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
-import { createSession, getLiveStatus, getOrder, getReturnCases, getScenarioCatalog, resetSession, runInterpretation } from './demoApi.mjs'
-import { requestBodyPreview } from './scenarioPresentation.mjs'
+import {
+  createOrderWorkspace,
+  getPolicy,
+  getOrder,
+  getReturnCases,
+  resetOrderWorkspace,
+  runInterpretation,
+} from './demoApi.mjs'
+import { messageExecutionState } from './messageComposer.mjs'
+import {
+  formatMoney,
+  historicalReturnRows,
+  refundPresentation,
+} from './financialPresentation.mjs'
 import { quantityChanges } from './scenarioPresentation.mjs'
 import { createSubmissionWorkflow } from './submissionWorkflow.mjs'
 
-const emit = defineEmits(['execution'])
-const apiBase = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
-/** @type {import('vue').Ref<any[]>} */
-const scenarios = ref([])
-const selectedId = ref('S01')
-/** @type {import('vue').Ref<'Replay' | 'Live'>} */
-const mode = ref('Replay')
-const liveEnabled = ref(false)
+const emit = defineEmits(['execution', 'session-ready', 'policy-updated', 'processing-change'])
+const props = defineProps({
+  hasExecution: { type: Boolean, default: false },
+  sharedPolicy: { type: Object, default: null },
+})
+const apiBase = import.meta.env.VITE_API_BASE_URL ?? ''
 /** @type {import('vue').Ref<any>} */
-const session = ref(null)
-/** @type {import('vue').Ref<any>} */
-const order = ref(null)
+const workspace = ref(null)
+const selectedOrderId = ref('')
+const message = ref('')
 /** @type {import('vue').Ref<any[]>} */
 const returnCases = ref([])
 /** @type {import('vue').Ref<any>} */
 const lastExecution = ref(null)
-const catalogLoading = ref(true)
-const sessionLoading = ref(false)
+/** @type {import('vue').Ref<Readonly<{ sessionId: string, orderId: string, submissionKey: string, message: string }> | null>} */
+const lastSubmissionRequest = ref(null)
+const loading = ref(true)
 const running = ref(false)
 const resetting = ref(false)
 const error = ref('')
-/** @type {import('vue').Ref<Readonly<{ sessionId: string, orderId: string, submissionKey: string, message: string, mode: 'Replay' | 'Live' }> | null>} */
-const lastSubmissionRequest = ref(null)
-let sessionRequest = 0
+/** @type {import('vue').Ref<any>} */
+const policy = ref(null)
+/** @type {Map<string, string>} */
+const drafts = new Map()
+
+const selectedEntry = computed(() =>
+  workspace.value?.orders.find((/** @type {any} */ entry) => entry.order.id === selectedOrderId.value))
+const order = computed(() => selectedEntry.value?.order ?? null)
+const shipmentCharge = computed(() => order.value
+  ? `${order.value.currencyCode} ${new Intl.NumberFormat('pl-PL', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(order.value.shipmentChargeMinorUnits / 100)}`
+  : '')
+const examples = computed(() => selectedEntry.value?.messageExamples ?? [])
+const selectedCases = computed(() =>
+  returnCases.value.filter((/** @type {any} */ returnCase) => returnCase.orderId === selectedOrderId.value))
+const composerState = computed(() =>
+  messageExecutionState(message.value, examples.value.map((/** @type {any} */ example) => example.message)))
+const busy = computed(() => loading.value || running.value || resetting.value)
+const canRetry = computed(() => Boolean(lastSubmissionRequest.value))
+const changedItemIds = computed(() => new Set(
+  (lastExecution.value?.quantityChanges ?? []).map((/** @type {any} */ change) => change.id)))
+const refund = computed(() => refundPresentation(lastExecution.value?.trace, order.value))
+const historicalReturns = computed(() => historicalReturnRows(selectedCases.value, order.value))
+const productOrderItems = computed(() => (order.value?.items ?? []).filter(
+  (/** @type {any} */ line) => line.lineType === 'Product'))
 
 const submissionWorkflow = createSubmissionWorkflow({
   keyFactory: () => crypto.randomUUID(),
   execute: executeRequest,
-  onProcessingChange: (processing) => {
-    running.value = processing
+  onProcessingChange: (next) => {
+    running.value = next
+    emit('processing-change', next)
   },
-})
-
-const selectedScenario = computed(() => scenarios.value.find((item) => item.id === selectedId.value))
-const message = computed(() => selectedScenario.value?.message ?? '')
-const requestPreview = computed(() => requestBodyPreview(selectedScenario.value, mode.value))
-const busy = computed(() => catalogLoading.value || sessionLoading.value || running.value || resetting.value)
-const canRetry = computed(() => Boolean(lastSubmissionRequest.value))
-const acceptedResult = computed(() => {
-  const trace = lastExecution.value?.trace
-  return trace?.finalOutcome === 'Accepted' && trace?.commitStatus === 'Committed' ? trace : null
 })
 
 onMounted(async () => {
   try {
-    const [catalog, liveStatus] = await Promise.all([
-      getScenarioCatalog(fetch, apiBase),
-      getLiveStatus(fetch, apiBase),
-    ])
-    scenarios.value = catalog
-    liveEnabled.value = Boolean(liveStatus.enabled)
-    if (scenarios.value.length && !scenarios.value.some((item) => item.id === selectedId.value)) {
-      selectedId.value = scenarios.value[0].id
-    }
-    await startSession()
-  } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : 'The simulator could not be initialized.'
-  } finally {
-    catalogLoading.value = false
-  }
-})
-
-watch(selectedId, async () => {
-  if (!catalogLoading.value) await startSession()
-})
-
-watch(mode, () => {
-  lastExecution.value = null
-  submissionWorkflow.clear()
-  lastSubmissionRequest.value = null
-  emit('execution', undefined)
-})
-
-async function startSession() {
-  const requestId = ++sessionRequest
-  sessionLoading.value = true
-  error.value = ''
-  session.value = null
-  order.value = null
-  returnCases.value = []
-  lastExecution.value = null
-  submissionWorkflow.clear()
-  lastSubmissionRequest.value = null
-  emit('execution', undefined)
-
-  try {
-    const created = await createSession(fetch, apiBase, selectedId.value)
-    if (requestId !== sessionRequest) return
-    session.value = created
-    order.value = created.order
+    const created = await createOrderWorkspace(fetch, apiBase)
+    workspace.value = created
+    selectedOrderId.value = created.orders[0]?.order.id ?? ''
     returnCases.value = await getReturnCases(fetch, apiBase, created.sessionId)
+    policy.value = await getPolicy(fetch, apiBase, created.sessionId)
+    emit('session-ready', created.sessionId)
+    emit('policy-updated', policy.value)
   } catch (reason) {
-    if (requestId === sessionRequest) {
-      error.value = reason instanceof Error ? reason.message : 'A fictional demo session could not be created.'
-    }
+    error.value = reason instanceof Error ? reason.message : 'The order simulator could not be initialized.'
   } finally {
-    if (requestId === sessionRequest) sessionLoading.value = false
+    loading.value = false
   }
+})
+
+watch(() => props.sharedPolicy, (next) => {
+  if (!next) return
+  policy.value = next
+})
+
+watch(selectedOrderId, (nextId, previousId) => {
+  if (previousId) drafts.set(previousId, message.value)
+  const entry = workspace.value?.orders.find((/** @type {any} */ item) => item.order.id === nextId)
+  message.value = drafts.get(nextId) ?? entry?.messageExamples[0]?.message ?? ''
+  clearExecution()
+})
+
+watch(message, (value) => {
+  if (selectedOrderId.value) drafts.set(selectedOrderId.value, value)
+})
+
+function clearExecution() {
+  lastExecution.value = null
+  lastSubmissionRequest.value = null
+  submissionWorkflow.clear()
+  emit('execution', undefined)
 }
 
-/** @param {Readonly<{ sessionId: string, orderId: string, submissionKey: string, message: string, mode: 'Replay' | 'Live' }>} request */
+/** @param {{ message: string }} example */
+function insertExample(example) {
+  if (!example) return
+  message.value = example.message
+  clearExecution()
+}
+
+/** @param {Event} event */
+function selectExample(event) {
+  const value = event.target instanceof HTMLSelectElement ? event.target.value : ''
+  insertExample(examples.value.find((/** @type {any} */ example) => example.message === value))
+}
+
+/** @param {any} entry */
+function orderProductNames(entry) {
+  const products = entry.order.items
+    .filter((/** @type {any} */ item) => item.lineType === 'Product')
+    .map((/** @type {any} */ item) => item.productName).join(', ')
+  return `${entry.order.destinationCountryCode} · ${formatMoney(entry.order.productsSubtotalMinorUnits, entry.order.currencyCode)} · ${products}`
+}
+
+/** @param {Readonly<{ sessionId: string, orderId: string, submissionKey: string, message: string }>} request */
 async function executeRequest(request) {
-  if (!session.value || !order.value) return undefined
+  if (!workspace.value || !order.value) return undefined
   error.value = ''
-  const activeSession = session.value
   const beforeOrder = JSON.parse(JSON.stringify(order.value))
 
   try {
     const trace = await runInterpretation(fetch, apiBase, request)
     const [afterOrder, cases] = await Promise.all([
-      getOrder(fetch, apiBase, activeSession.sessionId, activeSession.order.id),
-      getReturnCases(fetch, apiBase, activeSession.sessionId),
+      getOrder(fetch, apiBase, request.sessionId, request.orderId),
+      getReturnCases(fetch, apiBase, request.sessionId),
     ])
-    order.value = afterOrder
+    workspace.value = {
+      ...workspace.value,
+      orders: workspace.value.orders.map((/** @type {any} */ entry) =>
+        entry.order.id === afterOrder.id ? { ...entry, order: afterOrder } : entry),
+    }
     returnCases.value = cases
     lastExecution.value = {
       trace,
+      processing: trace.processing,
+      request: Object.freeze({ ...request }),
       beforeOrder,
       afterOrder,
-      returnCases: cases,
+      returnCases: cases.filter((/** @type {any} */ returnCase) => returnCase.orderId === request.orderId),
       quantityChanges: quantityChanges(beforeOrder, afterOrder),
     }
     emit('execution', lastExecution.value)
     return lastExecution.value
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : `${request.mode} run could not be completed.`
+    error.value = reason instanceof Error ? reason.message : 'AI interpretation could not be completed.'
     return undefined
   }
 }
 
 async function submitNew() {
-  if (running.value || !session.value || !order.value) return
+  if (busy.value || !workspace.value || !order.value || !composerState.value.executable) return
   try {
     await submissionWorkflow.submitNew({
-      sessionId: session.value.sessionId,
-      orderId: session.value.order.id,
+      sessionId: workspace.value.sessionId,
+      orderId: order.value.id,
       message: message.value,
-      mode: mode.value,
     })
   } finally {
     lastSubmissionRequest.value = submissionWorkflow.lastRequest
@@ -150,25 +183,28 @@ async function submitNew() {
 }
 
 async function retrySame() {
-  if (running.value || !submissionWorkflow.lastRequest) return
+  if (busy.value || !submissionWorkflow.lastRequest) return
   await submissionWorkflow.retrySame()
 }
 
 async function reset() {
-  if (!session.value) return
+  if (!workspace.value) return
   resetting.value = true
   error.value = ''
   try {
-    const restored = await resetSession(fetch, apiBase, session.value.sessionId)
-    session.value = restored
-    order.value = restored.order
+    const restored = await resetOrderWorkspace(fetch, apiBase, workspace.value.sessionId)
+    workspace.value = restored
     returnCases.value = await getReturnCases(fetch, apiBase, restored.sessionId)
-    lastExecution.value = null
-    submissionWorkflow.clear()
-    lastSubmissionRequest.value = null
-    emit('execution', undefined)
+    policy.value = await getPolicy(fetch, apiBase, restored.sessionId)
+    emit('session-ready', restored.sessionId)
+    emit('policy-updated', policy.value)
+    drafts.clear()
+    const entry = restored.orders.find((/** @type {any} */ item) => item.order.id === selectedOrderId.value) ?? restored.orders[0]
+    selectedOrderId.value = entry?.order.id ?? ''
+    message.value = entry?.messageExamples[0]?.message ?? ''
+    clearExecution()
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : 'The fictional demo session could not be reset.'
+    error.value = reason instanceof Error ? reason.message : 'The fictional order state could not be reset.'
   } finally {
     resetting.value = false
   }
@@ -176,108 +212,114 @@ async function reset() {
 </script>
 
 <template>
-  <section class="rounded-3xl border border-black/5 bg-white p-6 shadow-[0_18px_60px_rgb(19_35_31/0.07)] sm:p-8" aria-labelledby="simulator-title">
-    <div class="flex items-start justify-between gap-4">
-      <div>
-        <p class="text-xs font-semibold uppercase tracking-[0.16em] text-moss/60">Interactive input</p>
-        <h2 id="simulator-title" class="mt-2 text-2xl font-semibold tracking-tight text-ink">Return Simulator</h2>
+  <section class="grid min-w-0 max-w-full gap-5" aria-label="Return request workspace">
+    <details v-if="historicalReturns.length" class="min-w-0 border-y border-black/10 bg-white px-4 py-4 text-sm sm:rounded-2xl sm:border sm:px-6">
+      <summary class="cursor-pointer font-semibold text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-moss">Historical returns ({{ historicalReturns.length }})</summary>
+      <div class="mt-3 border-t border-black/10">
+        <article v-for="historical in historicalReturns" :key="historical.id" class="border-b border-black/5 py-3 text-xs text-ink/60 last:border-b-0">
+          <div class="flex flex-wrap justify-between gap-2"><strong class="text-ink">{{ historical.origin }} return</strong><span class="font-semibold text-ink">{{ historical.total }}</span></div>
+          <p v-for="product in historical.products" :key="product.id" class="mt-1">{{ product.productName }} · {{ product.quantity }} × purchase price · {{ product.amount }}</p>
+          <p class="mt-1">Products {{ historical.productsSubtotal }} · shipping {{ historical.shippingRefund }}<span v-if="historical.policyRule"> · {{ historical.policyRule }}</span></p>
+        </article>
       </div>
-      <span class="rounded-full bg-limewash px-3 py-1 text-xs font-semibold text-moss">{{ mode === 'Replay' ? 'Replay · no AI call' : 'Live · external AI call' }}</span>
-    </div>
+    </details>
 
-    <p class="mt-4 text-sm leading-6 text-ink/60">
-      Choose a fixed fictional scenario. Runs and reset stay inside one opaque visitor session until you choose another scenario.
-    </p>
+    <section :class="props.hasExecution ? 'border-black/10' : 'border-black/5 shadow-[0_18px_60px_rgb(19_35_31/0.07)]'" class="min-w-0 rounded-2xl border bg-white p-5 sm:p-6" aria-labelledby="simulator-title">
+      <h2 id="simulator-title" class="text-lg font-semibold tracking-tight text-ink">
+        {{ props.hasExecution ? 'Submit another request' : 'Prepare a return request' }}
+      </h2>
 
-    <div class="mt-7 grid gap-4 sm:grid-cols-[1fr_auto] sm:items-end">
+      <div class="mt-4">
+
+    <div class="mt-4 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
       <div>
-        <label for="scenario" class="block text-sm font-medium text-ink">Replay scenario</label>
-        <select id="scenario" v-model="selectedId" :disabled="busy || !scenarios.length" class="mt-2 w-full rounded-2xl border border-black/10 bg-mist px-4 py-3 text-sm disabled:cursor-not-allowed disabled:opacity-60">
-          <option v-if="catalogLoading" disabled value="S01">Loading Replay scenarios…</option>
-          <option v-else-if="!scenarios.length" disabled value="S01">Replay scenarios unavailable</option>
-          <option v-for="scenarioItem in scenarios" :key="scenarioItem.id" :value="scenarioItem.id">
-            {{ scenarioItem.id }} · {{ scenarioItem.name }}
+        <label for="order" class="block text-sm font-medium text-ink">Customer order</label>
+        <select id="order" v-model="selectedOrderId" :disabled="busy || !workspace?.orders.length" class="mt-1.5 w-full rounded-xl border border-black/10 bg-mist px-3 py-2.5 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-moss disabled:cursor-not-allowed disabled:opacity-60">
+          <option v-if="loading" disabled value="">Loading fictional orders…</option>
+          <option v-for="entry in workspace?.orders ?? []" :key="entry.order.id" :value="entry.order.id">
+            {{ entry.order.displayNumber }} · {{ orderProductNames(entry) }}
           </option>
         </select>
       </div>
-      <button type="button" :disabled="busy || !session" class="rounded-2xl border border-black/10 px-4 py-3 text-sm font-semibold text-ink disabled:cursor-not-allowed disabled:opacity-35" @click="reset">
-        {{ resetting ? 'Resetting…' : 'Reset session' }}
+      <button type="button" :disabled="busy || !workspace" class="rounded-xl border border-amber-300/70 bg-amber-200 px-4 py-2.5 text-sm font-semibold text-amber-950 hover:bg-amber-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-moss disabled:cursor-not-allowed disabled:opacity-35" @click="reset">
+        {{ resetting ? 'Resetting…' : 'Reset Demo' }}
       </button>
     </div>
-    <p class="mt-2 text-xs leading-5 text-ink/45">{{ selectedScenario?.description }}</p>
 
-    <fieldset class="mt-5 rounded-2xl border border-black/10 p-4">
-      <legend class="px-1 text-sm font-medium text-ink">Interpretation mode</legend>
-      <div class="mt-1 grid gap-2 sm:grid-cols-2">
-        <label class="flex cursor-pointer gap-3 rounded-xl bg-mist p-3 text-sm">
-          <input v-model="mode" type="radio" value="Replay" :disabled="busy">
-          <span><strong class="block">Replay</strong><span class="text-xs text-ink/50">Fixed fixture, no provider request.</span></span>
-        </label>
-        <label :class="liveEnabled ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'" class="flex gap-3 rounded-xl bg-mist p-3 text-sm">
-          <input v-model="mode" type="radio" value="Live" :disabled="busy || !liveEnabled">
-          <span><strong class="block">Live Groq</strong><span class="text-xs text-ink/50">{{ liveEnabled ? 'Explicit opt-in; server quotas apply.' : 'Disabled by backend configuration.' }}</span></span>
-        </label>
-      </div>
-    </fieldset>
+    <div v-if="loading" role="status" class="mt-4 rounded-xl bg-mist p-4 text-sm text-ink/60">Creating isolated fictional orders…</div>
 
-    <div v-if="sessionLoading" role="status" class="mt-5 rounded-2xl bg-mist p-5 text-sm text-ink/60">Creating an isolated fictional session…</div>
+    <template v-else-if="order">
+      <section class="mt-4 overflow-hidden rounded-xl border border-black/10" aria-labelledby="order-title">
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-limewash/35 px-3 py-2.5">
+          <h3 id="order-title" class="text-sm font-semibold text-ink">Order {{ order.displayNumber }} · current state</h3>
+          <span class="text-xs text-ink/50">{{ selectedCases.length }} return case{{ selectedCases.length === 1 ? '' : 's' }}</span>
+        </div>
+        <dl class="grid gap-2 border-t border-black/5 bg-white px-3 py-3 text-xs text-ink/60 sm:grid-cols-4">
+          <div><dt class="text-ink/40">Currency</dt><dd class="mt-0.5 font-semibold text-ink">{{ order.currencyCode }}</dd></div>
+          <div><dt class="text-ink/40">Destination</dt><dd class="mt-0.5 font-semibold text-ink">{{ order.destinationCountryCode }}</dd></div>
+          <div v-if="order.purchaseCampaignCode && order.purchaseCampaignCode !== 'REGULAR'"><dt class="text-ink/40">Purchase campaign</dt><dd class="mt-0.5 font-semibold text-ink">{{ order.purchaseCampaignCode }}</dd></div>
+          <div><dt class="text-ink/40">Original shipping</dt><dd class="mt-0.5 font-semibold text-ink">{{ shipmentCharge }}</dd></div>
+        </dl>
+        <div class="overflow-x-auto">
+          <table class="w-full min-w-[820px] border-collapse text-left text-sm">
+            <caption class="sr-only">Authoritative purchase prices and current order quantities</caption>
+            <thead class="border-y border-black/5 bg-mist text-xs text-ink/50">
+              <tr><th class="px-3 py-2 font-medium">Product</th><th class="px-3 py-2 text-right font-medium">Purchased</th><th class="px-3 py-2 text-right font-medium">Unit price</th><th class="px-3 py-2 text-right font-medium">Line total</th><th class="px-3 py-2 text-right font-medium">Reserved</th><th class="px-3 py-2 text-right font-medium">Completed</th><th class="px-3 py-2 text-right font-medium">Available</th></tr>
+            </thead>
+            <tbody class="divide-y divide-black/5">
+              <tr v-for="item in productOrderItems" :key="item.id" :class="changedItemIds.has(item.id) ? 'bg-limewash/45' : 'bg-white'">
+                <th scope="row" class="px-3 py-2.5 font-medium text-ink"><span class="block">{{ item.productName }}</span><span class="text-[11px] font-normal text-ink/40">{{ item.productCode }} · trusted purchase data</span></th>
+                <td class="px-3 py-2.5 text-right">{{ item.purchasedQuantity }}</td>
+                <td class="px-3 py-2.5 text-right">{{ formatMoney(item.originalPaidUnitPriceMinorUnits, item.currencyCode) }}</td>
+                <td class="px-3 py-2.5 text-right font-semibold">{{ formatMoney(item.productAmountMinorUnits, item.currencyCode) }}</td>
+                <td class="px-3 py-2.5 text-right font-semibold">{{ item.activeAllocatedQuantity }}</td><td class="px-3 py-2.5 text-right">{{ item.completedConsumedQuantity }}</td><td class="px-3 py-2.5 text-right font-semibold text-moss">{{ item.availableQuantity }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
 
-    <section v-else-if="order" class="mt-5 overflow-hidden rounded-2xl border border-black/10" aria-labelledby="order-title">
-      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-black/5 bg-limewash/45 px-4 py-3">
+      <section v-if="refund && !props.hasExecution" class="mt-4 rounded-xl border border-moss/20 bg-limewash/35 p-4" aria-labelledby="refund-title">
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <div><p class="text-xs font-semibold uppercase tracking-[0.12em] text-moss/70">Return result</p><h3 id="refund-title" class="mt-1 font-semibold text-ink">{{ refund.stateLabel }}</h3></div>
+          <span class="rounded-full border border-black/10 bg-white px-2.5 py-1 text-xs font-semibold text-ink">{{ lastExecution.trace.commitStatus }}</span>
+        </div>
+        <div v-if="refund.lines.length" class="mt-3 overflow-x-auto rounded-lg border border-black/10 bg-white/70">
+          <table class="w-full min-w-[580px] text-left text-sm">
+            <thead class="border-b border-black/5 text-xs text-ink/50"><tr><th class="px-3 py-2 font-medium">Accepted product</th><th class="px-3 py-2 text-right font-medium">Quantity</th><th class="px-3 py-2 text-right font-medium">Unit price</th><th class="px-3 py-2 text-right font-medium">Product amount</th></tr></thead>
+            <tbody><tr v-for="line in refund.lines" :key="line.orderItemId"><th scope="row" class="px-3 py-2.5 font-medium text-ink">{{ line.productName }}</th><td class="px-3 py-2.5 text-right">{{ line.acceptedQuantity }}</td><td class="px-3 py-2.5 text-right">{{ line.unitPrice }}</td><td class="px-3 py-2.5 text-right font-semibold">{{ line.productAmount }}</td></tr></tbody>
+          </table>
+        </div>
+        <p v-else class="mt-3 text-sm text-ink/60">No physical product amount was committed.</p>
+        <dl class="mt-3 grid gap-2 text-sm sm:grid-cols-3">
+          <div class="rounded-lg bg-white/70 p-3"><dt class="text-xs text-ink/45">Products subtotal</dt><dd class="mt-1 font-semibold text-ink">{{ refund.productsSubtotal }}</dd></div>
+          <div class="rounded-lg bg-white/70 p-3"><dt class="text-xs text-ink/45">Shipping refund</dt><dd class="mt-1 font-semibold text-ink">{{ refund.shippingRefund }}</dd></div>
+          <div class="rounded-lg bg-ink p-3 text-white"><dt class="text-xs text-white/60">Total simulated refund</dt><dd class="mt-1 text-lg font-semibold">{{ refund.total }}</dd></div>
+        </dl>
+        <p class="mt-3 text-sm leading-6 text-ink/70">{{ refund.shippingExplanation }}</p>
+        <p class="mt-1 text-xs text-ink/45">Simulation only · no payment was processed · shipping is a monetary adjustment, not a physically returned item.</p>
+      </section>
+
+      <div class="mt-4 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
         <div>
-          <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-moss/65">Authoritative API state</p>
-          <h3 id="order-title" class="mt-1 text-base font-semibold text-ink">Order {{ order.displayNumber }}</h3>
+          <label for="message-example" class="block text-sm font-medium text-ink">Customer message</label>
+          <select id="message-example" :value="message" :disabled="busy" class="mt-1.5 w-full rounded-xl border border-black/10 bg-white px-3 py-2.5 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-moss disabled:opacity-50" @change="selectExample">
+            <option v-for="example in examples" :key="example.message" :value="example.message">{{ example.label }} — {{ example.message }}</option>
+          </select>
         </div>
-        <span class="text-xs text-ink/45">{{ returnCases.length }} return case{{ returnCases.length === 1 ? '' : 's' }}</span>
+        <button type="button" :disabled="busy || !workspace || !order || !message.trim() || !composerState.executable" class="rounded-xl bg-ink px-5 py-2.5 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-moss disabled:cursor-not-allowed disabled:opacity-35" @click="submitNew">
+        {{ running ? 'Processing request…' : 'Submit new return' }}
+        </button>
       </div>
+      <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
+        <p v-if="running" role="status" aria-live="polite" class="text-xs font-semibold text-moss">Processing the request. Results will appear when the completed trace returns.</p>
+        <span v-else></span>
+        <button type="button" :disabled="busy || !canRetry" class="text-xs font-semibold text-moss underline decoration-moss/30 underline-offset-4 disabled:cursor-not-allowed disabled:text-ink/30 disabled:no-underline" @click="retrySame">Retry same submission key</button>
+      </div>
+    </template>
 
-      <div class="space-y-5 p-4">
-        <ul class="space-y-2" aria-label="Current order availability">
-          <li v-for="item in order.items" :key="item.id" class="rounded-xl bg-mist px-3 py-3">
-            <div class="flex items-baseline justify-between gap-3"><span class="text-sm font-medium text-ink">{{ item.productName }}</span><span class="text-xs text-ink/45">{{ item.productCode }}</span></div>
-            <dl class="mt-2 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-              <div><dt class="text-ink/45">Purchased</dt><dd class="mt-0.5 font-semibold">{{ item.purchasedQuantity }}</dd></div>
-              <div><dt class="text-ink/45">Active</dt><dd class="mt-0.5 font-semibold">{{ item.activeAllocatedQuantity }}</dd></div>
-              <div><dt class="text-ink/45">Completed</dt><dd class="mt-0.5 font-semibold">{{ item.completedConsumedQuantity }}</dd></div>
-              <div><dt class="text-ink/45">Available now</dt><dd class="mt-0.5 font-semibold text-moss">{{ item.availableQuantity }}</dd></div>
-            </dl>
-          </li>
-        </ul>
-
-        <div class="rounded-xl border border-black/5 p-3">
-          <div class="flex items-center justify-between gap-3"><p class="text-xs font-medium text-ink/45">Fixed customer message</p><span class="text-[11px] text-ink/40">Fixture v{{ selectedScenario?.fixtureVersion }}</span></div>
-          <p class="mt-2 text-sm leading-5 text-ink">“{{ message }}”</p>
-          <p class="mt-2 text-[11px] leading-4 text-ink/40">{{ mode === 'Replay' ? 'Replay accepts this exact text only; arbitrary text is not presented as model output.' : 'Live sends this fictional text and scoped order context to the configured provider; its response remains an untrusted proposal.' }}</p>
-        </div>
-
-        <details class="rounded-xl border border-black/5 px-3 py-3">
-          <summary class="cursor-pointer text-sm font-medium text-ink">API request shape</summary>
-          <pre class="mt-2 overflow-x-auto rounded-lg bg-ink p-3 text-[11px] leading-5 text-limewash">{{ requestPreview }}</pre>
-        </details>
+      <p v-if="error" role="alert" class="mt-4 rounded-xl bg-coral/10 px-4 py-3 text-sm text-coral">{{ error }}</p>
       </div>
     </section>
-
-    <div class="mt-5 grid gap-3 sm:grid-cols-2">
-      <button type="button" :disabled="busy || !session || !order" class="rounded-2xl bg-ink px-4 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-35" @click="submitNew">
-        {{ running ? 'Processing request…' : 'Submit new return' }}
-      </button>
-      <button type="button" :disabled="busy || !session || !order || !canRetry" class="rounded-2xl border border-black/10 px-4 py-3 text-sm font-semibold text-ink disabled:cursor-not-allowed disabled:opacity-35" @click="retrySame">
-        Retry same request
-      </button>
-    </div>
-    <p class="mt-2 text-xs leading-5 text-ink/45">A new return gets a new submission key. Retry reuses the previous key and exact payload so the backend can return its original result.</p>
-
-    <div v-if="acceptedResult" class="mt-4 rounded-2xl border border-moss/15 bg-limewash/45 px-4 py-3" aria-live="polite">
-      <p class="text-xs font-semibold uppercase tracking-[0.12em] text-moss/65">Backend committed result</p>
-      <dl class="mt-2 grid gap-2 text-xs text-ink/60 sm:grid-cols-2">
-        <div><dt>Run ID</dt><dd class="mt-0.5 break-all font-semibold text-ink">{{ acceptedResult.runId }}</dd></div>
-        <div><dt>Return Case ID</dt><dd class="mt-0.5 break-all font-semibold text-ink">{{ acceptedResult.createdReturnCaseId }}</dd></div>
-      </dl>
-    </div>
-
-    <div class="mt-4 rounded-2xl border border-black/10 px-4 py-2 text-xs text-ink/50"><span class="font-semibold text-ink/65">Mode</span> · {{ mode }} <span v-if="mode === 'Live'">· provider output independently verified</span></div>
-
-    <p v-if="error" role="alert" class="mt-4 rounded-xl bg-coral/10 px-4 py-3 text-sm text-coral">{{ error }}</p>
-    <p class="mt-4 text-xs leading-5 text-ink/45">Simulation only · no refund, shipment, payment, or legal eligibility decision · Accepted means only that a fictional Return Case committed</p>
   </section>
 </template>

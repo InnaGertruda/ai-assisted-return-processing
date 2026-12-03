@@ -24,7 +24,7 @@ public sealed class AtomicReturnApiTests : IClassFixture<ReturnFlowApiFactory>
     public async Task S01_commits_case_item_decision_trace_and_updates_authoritative_summary()
     {
         var session = await CreateSessionAsync("S01");
-        var before = session.Order.Items.Single();
+        var before = session.Order.Items.Single(x => x.LineType == "Product");
 
         var trace = await RunAsync(session, "s01-commit", ClearMessage);
         var after = await GetOrderAsync(session);
@@ -32,8 +32,8 @@ public sealed class AtomicReturnApiTests : IClassFixture<ReturnFlowApiFactory>
         Assert.Equal("Accepted", trace.FinalOutcome);
         Assert.Equal("Committed", trace.CommitStatus);
         Assert.NotNull(trace.CreatedReturnCaseId);
-        Assert.Equal(before.ActiveAllocatedQuantity + 1, after.Items.Single().ActiveAllocatedQuantity);
-        Assert.Equal(before.AvailableQuantity - 1, after.Items.Single().AvailableQuantity);
+        Assert.Equal(before.ActiveAllocatedQuantity + 1, after.Items.Single(x => x.LineType == "Product").ActiveAllocatedQuantity);
+        Assert.Equal(before.AvailableQuantity - 1, after.Items.Single(x => x.LineType == "Product").AvailableQuantity);
 
         await using var scope = _factory.Services.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<ReturnFlowDbContext>();
@@ -50,7 +50,32 @@ public sealed class AtomicReturnApiTests : IClassFixture<ReturnFlowApiFactory>
 
         Assert.Equal("CannotProceed", trace.FinalOutcome);
         Assert.Equal("Not committed", trace.CommitStatus);
+        var quantity = trace.Stages.Single(x => x.Stage == "BusinessValidation")
+            .RuleEvaluations.Single(x => x.RuleId == "BR-RET-004");
+        Assert.Equal("Failed", quantity.Status);
+        Assert.Contains(quantity.SafeFacts, x => x.Kind == "requestedQuantity" && x.Value == "2");
+        Assert.Contains(quantity.SafeFacts, x => x.Kind == "availableQuantity" && x.Value == "1");
+        Assert.Equal("NotEvaluated", trace.Stages.Single(x => x.Stage == "Commit")
+            .RuleEvaluations.Single(x => x.RuleId == "BR-RET-004").Status);
         Assert.Equal(beforeCases.Length, (await GetCasesAsync(session.SessionId)).Length);
+    }
+
+    [Fact]
+    public async Task S10_one_grounded_lamp_passes_rule_with_one_available_and_commits()
+    {
+        var session = await CreateSessionAsync("S10");
+
+        var trace = await RunAsync(session, "s10-single", ClearMessage);
+
+        Assert.Equal("Accepted", trace.FinalOutcome);
+        Assert.Equal("Passed", trace.Stages.Single(x => x.Stage == "BusinessValidation")
+            .RuleEvaluations.Single(x => x.RuleId == "BR-RET-004").Status);
+        var committedCapacity = trace.Stages.Single(x => x.Stage == "Commit")
+            .RuleEvaluations.Single(x => x.RuleId == "BR-RET-004");
+        Assert.Equal("Passed", committedCapacity.Status);
+        Assert.Contains(committedCapacity.SafeFacts, x =>
+            x.Kind == "capacityLine" && x.Value.Contains("available=1; requested=1"));
+        Assert.Equal(0, (await GetOrderAsync(session)).Items.Single(x => x.LineType == "Product").AvailableQuantity);
     }
 
     [Fact]
@@ -67,7 +92,7 @@ public sealed class AtomicReturnApiTests : IClassFixture<ReturnFlowApiFactory>
 
         Assert.Equal(first.RunId, retry.RunId);
         Assert.Equal(first.CreatedReturnCaseId, retry.CreatedReturnCaseId);
-        Assert.Equal(2, (await GetOrderAsync(session)).Items.Single().ActiveAllocatedQuantity);
+        Assert.Equal(2, (await GetOrderAsync(session)).Items.Single(x => x.LineType == "Product").ActiveAllocatedQuantity);
         Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
         Assert.Equal(2, (await GetCasesAsync(session.SessionId)).Length);
     }
@@ -83,7 +108,7 @@ public sealed class AtomicReturnApiTests : IClassFixture<ReturnFlowApiFactory>
         Assert.Equal("Accepted", first.FinalOutcome);
         Assert.Equal("Accepted", second.FinalOutcome);
         Assert.NotEqual(first.CreatedReturnCaseId, second.CreatedReturnCaseId);
-        Assert.Equal(0, (await GetOrderAsync(session)).Items.Single().AvailableQuantity);
+        Assert.Equal(0, (await GetOrderAsync(session)).Items.Single(x => x.LineType == "Product").AvailableQuantity);
     }
 
     [Fact]
@@ -98,9 +123,19 @@ public sealed class AtomicReturnApiTests : IClassFixture<ReturnFlowApiFactory>
             RunAsync(secondClient, session, "s10-racer-b", ClearMessage));
 
         Assert.Single(responses, x => x.FinalOutcome == "Accepted" && x.CommitStatus == "Committed");
-        Assert.Single(responses, x => x.FinalOutcome == "CannotProceed" && x.CommitStatus == "Not committed");
-        Assert.Equal(3, (await GetOrderAsync(session)).Items.Single().ActiveAllocatedQuantity);
-        Assert.Equal(0, (await GetOrderAsync(session)).Items.Single().AvailableQuantity);
+        var rejected = Assert.Single(responses, x =>
+            x.FinalOutcome == "CannotProceed" && x.CommitStatus == "Not committed");
+        var capacityEvaluations = rejected.Stages
+            .Where(x => x.Stage is "BusinessValidation" or "Commit")
+            .SelectMany(x => x.RuleEvaluations)
+            .Where(x => x.RuleId == "BR-RET-004")
+            .ToArray();
+        Assert.Contains(capacityEvaluations, x => x.Status == "Failed");
+        Assert.DoesNotContain(capacityEvaluations, x =>
+            x.Stage == "Commit" && x.Status == "Passed");
+        Assert.Null(rejected.CreatedReturnCaseId);
+        Assert.Equal(3, (await GetOrderAsync(session)).Items.Single(x => x.LineType == "Product").ActiveAllocatedQuantity);
+        Assert.Equal(0, (await GetOrderAsync(session)).Items.Single(x => x.LineType == "Product").AvailableQuantity);
     }
 
     [Fact]
@@ -116,7 +151,7 @@ public sealed class AtomicReturnApiTests : IClassFixture<ReturnFlowApiFactory>
 
         Assert.Equal(responses[0].RunId, responses[1].RunId);
         Assert.Equal(responses[0].CreatedReturnCaseId, responses[1].CreatedReturnCaseId);
-        Assert.Equal(2, (await GetOrderAsync(session)).Items.Single().ActiveAllocatedQuantity);
+        Assert.Equal(2, (await GetOrderAsync(session)).Items.Single(x => x.LineType == "Product").ActiveAllocatedQuantity);
     }
 
     [Fact]
@@ -155,7 +190,7 @@ public sealed class AtomicReturnApiTests : IClassFixture<ReturnFlowApiFactory>
         var session = await CreateSessionAsync("S02");
         var lines = session.Order.Items.OrderBy(x => x.Id).ToArray();
         var intake = new InterpretReturnMessageRequest(
-            session.SessionId, session.Order.Id, "multi-line-reject", "Direct verified multi-line test", "Replay");
+            session.SessionId, session.Order.Id, "multi-line-reject", "Direct verified multi-line test");
         var proposal = new ReturnIntentProposalV1
         {
             SchemaVersion = AiContractVersions.Schema,
@@ -183,7 +218,7 @@ public sealed class AtomicReturnApiTests : IClassFixture<ReturnFlowApiFactory>
             ],
         };
         var preCommit = new AiExecutionTrace(
-            $"airun-{Guid.NewGuid():N}", session.SessionId, "S02", "Replay",
+            $"airun-{Guid.NewGuid():N}", session.SessionId, "S02", "Live",
             _factory.TimeProvider.GetUtcNow(), AiContractVersions.Prompt, AiContractVersions.Schema,
             "EligibleForCommit", "Not committed", null, proposal, []);
 
@@ -192,9 +227,9 @@ public sealed class AtomicReturnApiTests : IClassFixture<ReturnFlowApiFactory>
         var result = await store.CommitAsync(new ReturnCommitRequest(
             intake, new string('a', 64), proposal, preCommit), CancellationToken.None);
 
-        Assert.Equal("CannotProceed", result.FinalOutcome);
+        Assert.Equal("CannotProceed", result.Trace.FinalOutcome);
         Assert.Contains("AUTHORITATIVE_CAPACITY_UNAVAILABLE",
-            result.Stages.Single(x => x.Stage == "Commit").ReasonCodes);
+            result.Trace.Stages.Single(x => x.Stage == "Commit").ReasonCodes);
         Assert.Empty(await GetCasesAsync(session.SessionId));
         var order = await GetOrderAsync(session);
         Assert.All(order.Items, item => Assert.Equal(0, item.ActiveAllocatedQuantity));
@@ -224,7 +259,6 @@ public sealed class AtomicReturnApiTests : IClassFixture<ReturnFlowApiFactory>
         selectedOrderId = session.Order.Id,
         submissionKey = key,
         message,
-        mode = "Replay",
     };
 
     private async Task<DemoOrderSummary> GetOrderAsync(DemoSessionSnapshot session) =>

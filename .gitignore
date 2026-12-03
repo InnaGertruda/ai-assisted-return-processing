@@ -45,9 +45,27 @@ ScaffoldingReadMe.txt
 /AGENTS.md
 /CODEX_START.md
 /docs/stage-reports/*
+!/docs/stage-reports/SHIPMENT-PARTIAL-RETURN.md
 !/docs/stage-reports/AI-3.md
 !/docs/stage-reports/AI-4.md
 !/docs/stage-reports/AI-5.md
+!/docs/stage-reports/UX-1.md
+!/docs/stage-reports/UX-2.md
+!/docs/stage-reports/UX-3.md
+!/docs/stage-reports/UX-4.md
+!/docs/stage-reports/AI-PIPELINE-V2.md
+!/docs/stage-reports/UX-BUSINESS-SIMULATOR.md
+!/docs/stage-reports/LLM-INTENT-INSTRUCTIONS.md
+!/docs/stage-reports/AI-MODEL-ONLY.md
+!/docs/stage-reports/UX-INSPECTOR-CLEANUP.md
+!/docs/stage-reports/UX-SIMULATOR-CLEANUP.md
+!/docs/stage-reports/AI-AMBIGUITY-RESOLUTION.md
+!/docs/stage-reports/AI-SHIPMENT.md
+!/docs/stage-reports/AI-WHOLE-ORDER-EXAMPLE.md
+!/docs/stage-reports/GROQ-V7-CATALOG-MIGRATION.md
+!/docs/stage-reports/JSON-BUSINESS-RULES-REGISTRY.md
+!/docs/stage-reports/RETURNFLOW-FINANCIAL-MODEL.md
+!/docs/stage-reports/SHIPPING-REFUND-POLICY.md
 /scenarios/README.md
 
 # Local databases and SQLite sidecars

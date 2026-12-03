@@ -12,25 +12,34 @@ public static class InfrastructureRegistration
 {
     public static IServiceCollection AddReturnFlowInfrastructure(
         this IServiceCollection services,
-        string connectionString,
-        LiveModelOptions? liveModelOptions = null)
+        string connectionString)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         EnsureDatabaseDirectory(connectionString);
-        var resolvedLiveOptions = liveModelOptions ?? LiveModelOptions.Disabled;
-        resolvedLiveOptions.Validate();
-
         services.AddDbContext<ReturnFlowDbContext>(options => options.UseSqlite(connectionString));
+        var ruleRegistry = BusinessRuleRegistry.LoadDefault();
+        var codeBackedImplementations = new CodeBackedRuleImplementationRegistry(
+            new[]
+            {
+                "return-case.single-order",
+                "return-item.order-session-scope",
+                "return-item.positive-quantity",
+                "return-capacity.authoritative-allocation",
+                "return-capacity.state-semantics",
+                "submission.idempotency",
+                "return-capacity.additional-return",
+                "interpretation.grounding-and-ambiguity",
+                "ai.proposal-trust-boundary",
+                "return-item.shipping-line-exclusion",
+                "audit.safe-decision-trace",
+            }.Select(key => new ExistingStageRuleImplementation(key)));
+        codeBackedImplementations.Validate(ruleRegistry);
+        services.AddSingleton<IBusinessRuleRegistry>(ruleRegistry);
+        services.AddSingleton(codeBackedImplementations);
+        services.AddSingleton<BusinessRuleEvaluator>();
         services.AddScoped<IDemoDataStore, SqliteDemoDataStore>();
-        services.AddSingleton(resolvedLiveOptions);
-        services.AddSingleton(new HttpClient
-        {
-            MaxResponseContentBufferSize = 64 * 1024,
-        });
-        services.AddSingleton<ReplayReturnIntentInterpreter>();
-        services.AddScoped<ILiveUsageLimiter, SqliteLiveUsageLimiter>();
-        services.AddScoped<GroqReturnIntentInterpreter>();
-        services.AddScoped<IReturnIntentInterpreter, ModeRoutingReturnIntentInterpreter>();
+        services.AddSingleton<IBusinessPolicyStore, InMemoryBusinessPolicyStore>();
+        services.AddScoped<IReturnIntentInterpreter, RecordedGroqReturnIntentInterpreter>();
         services.AddScoped<IReturnInterpretationStore, SqliteReturnInterpretationStore>();
         services.AddScoped<IReturnFlowDatabaseInitializer, ReturnFlowDatabaseInitializer>();
         return services;

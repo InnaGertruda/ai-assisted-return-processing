@@ -25,9 +25,9 @@ export async function getScenarioCatalog(fetcher, apiBase) {
 }
 
 /** @param {DemoFetcher} fetcher @param {string} apiBase */
-export async function getLiveStatus(fetcher, apiBase) {
-  const response = await fetcher(url(apiBase, '/api/demo/live-status'))
-  return readResponse(response, 'Live mode status could not be loaded.')
+export async function getInterpretationStatus(fetcher, apiBase) {
+  const response = await fetcher(url(apiBase, '/api/demo/interpretation-status'))
+  return readResponse(response, 'Interpretation status could not be loaded.')
 }
 
 /** @param {DemoFetcher} fetcher @param {string} apiBase @param {string} scenarioId */
@@ -38,6 +38,18 @@ export async function createSession(fetcher, apiBase, scenarioId) {
     body: JSON.stringify({ scenarioId }),
   })
   return readResponse(response, 'A fictional demo session could not be created.')
+}
+
+/** @param {DemoFetcher} fetcher @param {string} apiBase */
+export async function createOrderWorkspace(fetcher, apiBase) {
+  const response = await fetcher(url(apiBase, '/api/demo/order-sessions'), { method: 'POST' })
+  return readResponse(response, 'The fictional order workspace could not be created.')
+}
+
+/** @param {DemoFetcher} fetcher @param {string} apiBase @param {string} sessionId */
+export async function getOrderWorkspace(fetcher, apiBase, sessionId) {
+  const response = await fetcher(url(apiBase, `/api/demo/sessions/${sessionId}/orders`))
+  return readResponse(response, 'The fictional order workspace could not be loaded.')
 }
 
 /** @param {DemoFetcher} fetcher @param {string} apiBase @param {string} sessionId @param {string} orderId */
@@ -52,10 +64,54 @@ export async function getReturnCases(fetcher, apiBase, sessionId) {
   return readResponse(response, 'Return cases could not be loaded.')
 }
 
+/** @param {DemoFetcher} fetcher @param {string} apiBase @param {string} sessionId */
+export async function getPolicy(fetcher, apiBase, sessionId) {
+  const response = await fetcher(url(apiBase, `/api/demo/sessions/${sessionId}/policy`))
+  return readResponse(response, 'Business policy could not be loaded.')
+}
+
 /**
  * @param {DemoFetcher} fetcher
  * @param {string} apiBase
- * @param {{ sessionId: string, orderId: string, submissionKey: string, message: string, mode: 'Replay' | 'Live' }} request
+ * @param {{ sessionId: string, enabled: boolean }} request
+ */
+export async function setBrRet011Policy(fetcher, apiBase, request) {
+  const response = await fetcher(url(apiBase, `/api/demo/sessions/${request.sessionId}/policy/br-ret-011`), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: request.enabled }),
+  })
+  return readResponse(response, 'Business policy could not be updated.')
+}
+
+/**
+ * @param {DemoFetcher} fetcher
+ * @param {string} apiBase
+ * @param {{ sessionId: string, enabled: boolean }} request
+ */
+export async function setShippingRefundPolicy(fetcher, apiBase, request) {
+  const response = await fetcher(url(apiBase, `/api/demo/sessions/${request.sessionId}/policy/ship-refund`), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: request.enabled }),
+  })
+  return readResponse(response, 'Shipping refund policy could not be updated.')
+}
+
+/** @param {DemoFetcher} fetcher @param {string} apiBase @param {{ sessionId: string, ruleId: string, enabled: boolean }} request */
+export async function setRuleConfiguration(fetcher, apiBase, request) {
+  const response = await fetcher(url(apiBase, `/api/demo/sessions/${request.sessionId}/policy/rules/${request.ruleId}`), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: request.enabled }),
+  })
+  return readResponse(response, 'Business rule configuration could not be updated.')
+}
+
+/**
+ * @param {DemoFetcher} fetcher
+ * @param {string} apiBase
+ * @param {{ sessionId: string, orderId: string, submissionKey: string, message: string }} request
  */
 export async function runInterpretation(fetcher, apiBase, request) {
   const response = await fetcher(url(apiBase, `/api/demo/sessions/${request.sessionId}/ai-runs`), {
@@ -65,26 +121,24 @@ export async function runInterpretation(fetcher, apiBase, request) {
       selectedOrderId: request.orderId,
       submissionKey: request.submissionKey,
       message: request.message,
-      mode: request.mode,
     }),
   })
-  return readResponse(response, `${request.mode} run could not be completed.`)
-}
-
-/**
- * Backward-compatible Replay helper for the existing AI-4 API tests.
- * @param {DemoFetcher} fetcher
- * @param {string} apiBase
- * @param {{ sessionId: string, orderId: string, submissionKey: string, message: string }} request
- */
-export function runReplay(fetcher, apiBase, request) {
-  return runInterpretation(fetcher, apiBase, { ...request, mode: 'Replay' })
+  return readResponse(response, 'AI interpretation could not be completed.')
 }
 
 /** @param {DemoFetcher} fetcher @param {string} apiBase @param {string} sessionId */
 export async function resetSession(fetcher, apiBase, sessionId) {
   const response = await fetcher(url(apiBase, `/api/demo/sessions/${sessionId}/reset`), { method: 'POST' })
   return readResponse(response, 'The fictional demo session could not be reset.')
+}
+
+/** @param {DemoFetcher} fetcher @param {string} apiBase @param {string} sessionId */
+export async function resetOrderWorkspace(fetcher, apiBase, sessionId) {
+  const response = await fetcher(
+    url(apiBase, `/api/demo/sessions/${sessionId}/order-workspace-reset`),
+    { method: 'POST' },
+  )
+  return readResponse(response, 'The fictional order workspace could not be reset.')
 }
 
 /** @typedef {(url: string, options?: RequestInit) => Promise<Response>} DemoFetcher */

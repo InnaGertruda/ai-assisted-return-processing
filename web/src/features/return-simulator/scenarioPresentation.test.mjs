@@ -8,19 +8,26 @@ test('request preview shows runtime identifiers as placeholders and preserves th
   assert.equal(preview.selectedOrderId, '<created from this order on Run>')
   assert.equal(preview.submissionKey, '<generated for a new submission; reused for retry>')
   assert.equal(preview.message, 'I want to return one more lamp.')
-  assert.equal(preview.mode, 'Replay')
+  assert.equal('mode' in preview, false)
 })
 
 test('quantity changes compare actual before and after order summaries', () => {
   const changes = quantityChanges(
-    { items: [{ id: 'oi-1', productName: 'Arc floor lamp', availableQuantity: 2, activeAllocatedQuantity: 1 }] },
-    { items: [{ id: 'oi-1', productName: 'Arc floor lamp', availableQuantity: 1, activeAllocatedQuantity: 2 }] },
+    { items: [{ id: 'oi-1', productName: 'Arc floor lamp', lineType: 'Product', purchasedQuantity: 3, availableQuantity: 2, activeAllocatedQuantity: 1, completedConsumedQuantity: 0 }] },
+    { items: [{ id: 'oi-1', productName: 'Arc floor lamp', lineType: 'Product', purchasedQuantity: 3, availableQuantity: 1, activeAllocatedQuantity: 2, completedConsumedQuantity: 0 }] },
   )
 
   assert.deepEqual(changes, [
     {
       id: 'oi-1',
       productName: 'Arc floor lamp',
+      lineType: 'Product',
+      beforePurchased: 3,
+      afterPurchased: 3,
+      beforeReserved: 1,
+      afterReserved: 2,
+      beforeCompleted: 0,
+      afterCompleted: 0,
       beforeAvailable: 2,
       afterAvailable: 1,
       allocatedDelta: 1,
@@ -28,8 +35,11 @@ test('quantity changes compare actual before and after order summaries', () => {
   ])
 })
 
-test('request preview labels explicit Live opt-in', () => {
-  const preview = JSON.parse(requestBodyPreview({ message: 'Return one lamp.' }, 'Live'))
+test('quantity changes omit unchanged order lines and expose no allocation on rejection or retry', () => {
+  const unchanged = quantityChanges(
+    { items: [{ id: 'oi-1', productName: 'Arc floor lamp', availableQuantity: 1, activeAllocatedQuantity: 2 }] },
+    { items: [{ id: 'oi-1', productName: 'Arc floor lamp', availableQuantity: 1, activeAllocatedQuantity: 2 }] },
+  )
 
-  assert.equal(preview.mode, 'Live')
+  assert.deepEqual(unchanged, [])
 })

@@ -20,7 +20,15 @@ public static class S01ScenarioFixture
         "Verification should pass and AI-3 should atomically create a new return case.",
         new DemoScenarioOrderPreview(
             "RF-1050",
-            [new DemoScenarioOrderItemPreview("LAMP-ARC", "Arc floor lamp", 3, 1, 0, 2)]));
+            1499,
+            "PLN",
+            [new DemoScenarioOrderItemPreview("LAMP-ARC", "Arc floor lamp", 3, 1, 0, 2,
+                 OriginalPaidUnitPriceMinorUnits: 2501, ProductAmountMinorUnits: 7503),
+             new DemoScenarioOrderItemPreview("SHIPPING", "Original delivery charge", 1, 0, 0, 0,
+                 "ShippingCharge")],
+            "PL",
+            "BLACK_FRIDAY",
+            7503));
 
     public static S01FixtureData Create(
         string sessionId,
@@ -37,8 +45,9 @@ public static class S01ScenarioFixture
 
         return new S01FixtureData(
             new DemoSession(sessionId, ScenarioId, createdAt, expiresAt),
-            new DemoOrder(orderId, sessionId, "RF-1050"),
-            new OrderItem(orderItemId, orderId, sessionId, "LAMP-ARC", "Arc floor lamp", 3),
+            new DemoOrder(orderId, sessionId, "RF-1050", ScenarioId, 1499, "PLN", "PL", "BLACK_FRIDAY"),
+            new OrderItem(orderItemId, orderId, sessionId, "LAMP-ARC", "Arc floor lamp", 3,
+                originalPaidUnitPriceMinorUnits: 2501, currencyCode: "PLN"),
             new ReturnSubmission(
                 submissionId,
                 orderId,
@@ -53,7 +62,8 @@ public static class S01ScenarioFixture
                 sessionId,
                 submissionId,
                 ReturnCaseOrigin.SeedFixture,
-                createdAt),
+                createdAt,
+                "PLN", 2501, 0, 2501),
             new ReturnItem(
                 $"ri-seed-{suffix}",
                 returnCaseId,
@@ -61,7 +71,8 @@ public static class S01ScenarioFixture
                 orderItemId,
                 sessionId,
                 1,
-                ReturnItemState.Reserved));
+                ReturnItemState.Reserved,
+                2501, "PLN", 2501));
     }
 
     private static string CreateStableSuffix(string sessionId)

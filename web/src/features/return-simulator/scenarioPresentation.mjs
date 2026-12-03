@@ -1,11 +1,10 @@
-/** @param {{ message?: string } | undefined} scenario @param {'Replay' | 'Live'} mode */
-export function requestBodyPreview(scenario, mode = 'Replay') {
+/** @param {{ message?: string } | undefined} scenario */
+export function requestBodyPreview(scenario) {
   return JSON.stringify(
     {
       selectedOrderId: '<created from this order on Run>',
       submissionKey: '<generated for a new submission; reused for retry>',
       message: scenario?.message ?? '',
-      mode,
     },
     null,
     2,
@@ -21,11 +20,22 @@ export function quantityChanges(beforeOrder, afterOrder) {
     return {
       id: afterItem.id,
       productName: afterItem.productName,
+      lineType: afterItem.lineType,
+      beforePurchased: beforeItem?.purchasedQuantity ?? afterItem.purchasedQuantity,
+      afterPurchased: afterItem.purchasedQuantity,
+      beforeReserved: beforeItem?.activeAllocatedQuantity ?? afterItem.activeAllocatedQuantity,
+      afterReserved: afterItem.activeAllocatedQuantity,
+      beforeCompleted: beforeItem?.completedConsumedQuantity ?? afterItem.completedConsumedQuantity,
+      afterCompleted: afterItem.completedConsumedQuantity,
       beforeAvailable: beforeItem?.availableQuantity ?? afterItem.availableQuantity,
       afterAvailable: afterItem.availableQuantity,
       allocatedDelta:
         afterItem.activeAllocatedQuantity - (beforeItem?.activeAllocatedQuantity ?? afterItem.activeAllocatedQuantity),
     }
-  })
+  }).filter((/** @type {any} */ change) =>
+    change.beforePurchased !== change.afterPurchased
+    || change.beforeReserved !== change.afterReserved
+    || change.beforeCompleted !== change.afterCompleted
+    || change.beforeAvailable !== change.afterAvailable)
 }
 
